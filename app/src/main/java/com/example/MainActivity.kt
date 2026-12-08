@@ -39,21 +39,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.ListAlt
 import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Button
@@ -95,12 +97,17 @@ import com.example.governor.UpdateState
 import com.example.model.GovernorMode
 import com.example.ui.AdaptiveRefreshCard
 import com.example.ui.AppDemandCard
+import com.example.ui.AppControlScreen
 import com.example.ui.AppsScreen
 import com.example.ui.AutoTuneScreen
 import com.example.ui.ScreenOffCard
 import com.example.ui.CoreGovernorViewModel
 import com.example.ui.EnergyScreen
-import com.example.ui.LogScreen
+import com.example.ui.GameHudScreen
+import com.example.ui.LogOpsScreen
+import com.example.ui.MonitorHomeScreen
+import com.example.ui.PresetsScreen
+import com.example.ui.MemoryScreen
 import com.example.ui.MonitorScreen
 import com.example.ui.OppTableScreen
 import com.example.ui.SystemScreen
@@ -121,13 +128,23 @@ enum class NavTab(
     METRICS(R.string.nav_metrics, Icons.Filled.Insights, Icons.Outlined.Insights),
     ENERGY(R.string.nav_energy, Icons.Filled.Bolt, Icons.Outlined.Bolt),
     TUNING(R.string.nav_tuning, Icons.Filled.Tune, Icons.Outlined.Tune),
-    OPPS(R.string.nav_opps, Icons.Filled.TableChart, Icons.Outlined.TableChart),
+    MEMORY(R.string.nav_memory, Icons.Filled.Storage, Icons.Outlined.Storage),
     SYSTEM(R.string.nav_system, Icons.Filled.Memory, Icons.Outlined.Memory),
     APPS(R.string.nav_apps, Icons.Filled.Apps, Icons.Outlined.Apps),
+    CONTROL(R.string.nav_control, Icons.Filled.AcUnit, Icons.Outlined.AcUnit),
     LOG(R.string.nav_log, Icons.Filled.ListAlt, Icons.Outlined.ListAlt)
 }
 
+data class HudDeepLinkRequest(
+    val tabName: String? = null,
+    val monitorPage: Int? = null,
+    val nonce: Int = 0
+)
+
 class MainActivity : ComponentActivity() {
+    private var navRequestState by mutableStateOf<HudDeepLinkRequest?>(null)
+    private var navNonce = 0
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.wrap(newBase))
     }
@@ -136,13 +153,29 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         com.example.ui.theme.Appearance.init(applicationContext)
+        handleNavIntent(intent)
         setContent {
             CoreGovernorTheme {
                 com.example.ui.AppearanceBackground {
-                    CoreGovernorRootScreen()
+                    CoreGovernorRootScreen(navRequest = navRequestState)
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNavIntent(intent)
+    }
+
+    private fun handleNavIntent(intent: Intent?) {
+        val tabName = intent?.getStringExtra(EXTRA_NAV_TAB) ?: return
+        val monitorPage = if (intent.hasExtra(EXTRA_MONITOR_PAGE)) {
+            intent.getIntExtra(EXTRA_MONITOR_PAGE, -1).takeIf { it in 0..2 }
+        } else null
+        navNonce += 1
+        navRequestState = HudDeepLinkRequest(tabName = tabName, monitorPage = monitorPage, nonce = navNonce)
     }
 
     override fun onStop() {
@@ -153,12 +186,18 @@ class MainActivity : ComponentActivity() {
         engine.appDemand.flush()
         engine.batteryEstimator.flush()
     }
+
+    companion object {
+        const val EXTRA_NAV_TAB = "extra_nav_tab"
+        const val EXTRA_MONITOR_PAGE = "extra_monitor_page"
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CoreGovernorRootScreen(
-    vm: CoreGovernorViewModel = viewModel()
+    vm: CoreGovernorViewModel = viewModel(),
+    navRequest: HudDeepLinkRequest? = null
 ) {
     val context = LocalContext.current
     val ext = LocalExtendedColors.current
@@ -188,10 +227,25 @@ fun CoreGovernorRootScreen(
     var showUpdatePanel by rememberSaveable { mutableStateOf(false) }
 
     val smartControls by vm.appControls.collectAsStateWithLifecycle()
+    val appControlSettings by vm.appControlSettings.collectAsStateWithLifecycle()
     var currentTab by rememberSaveable { mutableStateOf(NavTab.MONITOR) }
+    var monitorRequestedPage by rememberSaveable { mutableStateOf<Int?>(null) }
+    var monitorRequestedNonce by rememberSaveable { mutableStateOf(0) }
     var autoTunePkg by rememberSaveable { mutableStateOf<String?>(null) }
     var detailSessionFileName by rememberSaveable { mutableStateOf<String?>(null) }
     var compareSessionFiles by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(navRequest?.nonce) {
+        val req = navRequest ?: return@LaunchedEffect
+        val targetTab = NavTab.entries.firstOrNull { it.name == req.tabName } ?: return@LaunchedEffect
+        autoTunePkg = null
+        detailSessionFileName = null
+        compareSessionFiles = emptyList()
+        currentTab = targetTab
+        if (targetTab == NavTab.MONITOR && req.monitorPage != null) {
+            monitorRequestedPage = req.monitorPage
+            monitorRequestedNonce += 1
+        }
+    }
     var detailCsvTarget by remember { mutableStateOf<SessionInfo?>(null) }
     val detailCsvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/csv")
@@ -230,6 +284,7 @@ fun CoreGovernorRootScreen(
     LaunchedEffect(currentTab) {
         vm.setEnergyTabVisible(currentTab == NavTab.ENERGY)
         vm.setSystemTabVisible(currentTab == NavTab.SYSTEM)
+        if (currentTab == NavTab.MEMORY) vm.refreshMemory()
     }
     LaunchedEffect(currentTab, appStarted) {
         vm.setMetricsTabVisible(appStarted && currentTab == NavTab.METRICS)
@@ -345,7 +400,7 @@ fun CoreGovernorRootScreen(
                                 contentDescription = tabLabel
                             )
                         },
-                        label = { Text(tabLabel, maxLines = 1, softWrap = false) },
+                        label = { Text(tabLabel, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelSmall) },
                         alwaysShowLabel = false,
                         colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -519,13 +574,40 @@ fun CoreGovernorRootScreen(
         when (currentTab) {
             NavTab.MONITOR -> {
                 // Live telemetry is collected only here, so only the Monitor tab recomposes on each tick.
-                val telemetry by vm.telemetry.collectAsStateWithLifecycle()
-                MonitorScreen(
-                    telemetry = telemetry,
-                    hardwareSpec = hardwareSpec,
-                    onToggleGovernor = vm::toggleGovernorRunning,
-                    onSelectModeOverride = vm::setModeOverride,
-                    onRediscover = vm::rediscoverHardware,
+                // v4.6.5: a Live / Presets switch on top (same style as Log / OPPs). The telemetry is collected
+                // inside the Live lambda, so the switch itself does not recompose on every tick.
+                MonitorHomeScreen(
+                    liveContent = {
+                        val telemetry by vm.telemetry.collectAsStateWithLifecycle()
+                        MonitorScreen(
+                            telemetry = telemetry,
+                            hardwareSpec = hardwareSpec,
+                            onToggleGovernor = vm::toggleGovernorRunning,
+                            onSelectModeOverride = vm::setModeOverride,
+                            onRediscover = vm::rediscoverHardware,
+                            modifier = Modifier
+                        )
+                    },
+                    presetsContent = {
+                        PresetsScreen(
+                            presets = presets,
+                            currentConfig = config,
+                            hardwareSpec = hardwareSpec,
+                            onLoad = vm::loadPreset,
+                            onSave = vm::saveNamedPreset,
+                            onDelete = vm::deletePreset,
+                            modifier = Modifier
+                        )
+                    },
+                    hudContent = {
+                        GameHudScreen(
+                            config = config.gameHud,
+                            onUpdate = vm::updateGameHud,
+                            modifier = Modifier
+                        )
+                    },
+                    requestedPage = monitorRequestedPage,
+                    requestedPageNonce = monitorRequestedNonce,
                     modifier = Modifier
                 )
             }
@@ -624,6 +706,7 @@ fun CoreGovernorRootScreen(
                 val energySnapshot by vm.powerModelSnapshot.collectAsStateWithLifecycle()
                 val batterySnapshot by vm.batterySnapshot.collectAsStateWithLifecycle()
                 val batteryHistory by vm.batteryHistory.collectAsStateWithLifecycle()
+                val batteryWearBuckets by vm.batteryWearBuckets.collectAsStateWithLifecycle()
                 val demandRows by vm.appDemandRows.collectAsStateWithLifecycle()
                 val refreshUi by vm.refreshState.collectAsStateWithLifecycle()
                 val screenOffSnap by vm.screenOffSnapshot.collectAsStateWithLifecycle()
@@ -642,6 +725,8 @@ fun CoreGovernorRootScreen(
                     telemetryFlow = vm.telemetry,
                     batteryHistory = batteryHistory,
                     onClearBatteryHistory = vm::clearBatteryHistory,
+                    batteryWearBuckets = batteryWearBuckets,
+                    onClearBatteryWear = vm::clearBatteryWear,
                     extraContent = {
                         item(key = "smart_app_demand") {
                             AppDemandCard(
@@ -687,12 +772,20 @@ fun CoreGovernorRootScreen(
                 onUpdateOverlayPosition = vm::updateOverlayPosition,
                 onUpdateOverlayStyle = vm::updateOverlayStyle,
                 onSetOverlayTextScale = vm::setOverlayTextScale,
+                onSetOverlayShowCpuGpuTemps = vm::setOverlayShowCpuGpuTemps,
+                onSelectCpuTempSensor = vm::selectCpuTempSensor,
+                onSelectGpuTempSensor = vm::selectGpuTempSensor,
+                onSetOverlayExtras = vm::setOverlayExtras,
+                onSetFpsMeasure = vm::setFpsMeasure,
+                onSetOverlayRefreshMs = vm::setOverlayRefreshMs,
                 onUpdateRamPin = vm::updateRamPin,
                 onUpdateClusterRange = vm::updateClusterRange,
                 onUpdateGpuRange = vm::updateGpuRange,
                 onUpdateModeScalingParams = vm::updateModeScalingParams,
                 onSelectTempSensor = vm::selectTempSensor,
                 onUpdateTempThrottle = vm::updateTempThrottle,
+                onUpdateThermalAgreement = vm::updateThermalAgreement,
+                onUpdateBudgetSmooth = vm::updateBudgetSmooth,
                 onUpdatePowerThrottle = vm::updatePowerThrottle,
                 onSetSmoothPowerLimit = vm::setSmoothPowerLimit,
                 onSetSmoothMinConfidence = vm::setSmoothMinConfidence,
@@ -730,12 +823,28 @@ fun CoreGovernorRootScreen(
                 onClearAllThreadHistory = vm::clearAllThreadHistory,
                 modifier = Modifier
             )
-            NavTab.OPPS -> OppTableScreen(
-                hardwareSpec = hardwareSpec,
-                telemetryFlow = vm.telemetry,
-                onRefreshTable = vm::refreshGpuOppTable,
-                modifier = Modifier
-            )
+            NavTab.MEMORY -> {
+                val memSnap by vm.memSnapshot.collectAsStateWithLifecycle()
+                val memBusy by vm.memBusy.collectAsStateWithLifecycle()
+                val memNote by vm.memNote.collectAsStateWithLifecycle()
+                val swapMode by vm.swapMode.collectAsStateWithLifecycle()
+                val bootApply by vm.bootApply.collectAsStateWithLifecycle()
+                MemoryScreen(
+                    snapshot = memSnap,
+                    busy = memBusy,
+                    note = memNote,
+                    onRefresh = vm::refreshMemory,
+                    onDismissNote = vm::dismissMemNote,
+                    onApplyZram = vm::applyZram,
+                    onApplySwapFile = vm::applySwapFile,
+                    onApplyVm = vm::applyVm,
+                    swapMode = swapMode,
+                    bootApply = bootApply,
+                    onBootApply = vm::setBootApply,
+                    onApplyPriority = vm::applySwapPriority,
+                    modifier = Modifier
+                )
+            }
             NavTab.APPS -> {
                 val atPkg = autoTunePkg
                 if (atPkg != null) {
@@ -793,6 +902,16 @@ fun CoreGovernorRootScreen(
                     )
                 }
             }
+            NavTab.CONTROL -> AppControlScreen(
+                installedApps = installedApps,
+                isLoadingApps = isLoadingApps,
+                settings = appControlSettings,
+                statusFlow = vm.appControlStatus,
+                onSetEnabled = vm::appControlSetEnabled,
+                onUpdateSettings = vm::appControlUpdate,
+                onSetRule = vm::appControlSetRule,
+                modifier = Modifier
+            )
             NavTab.SYSTEM -> {
                 val rating by vm.deviceRating.collectAsStateWithLifecycle()
                 val rows by vm.systemRows.collectAsStateWithLifecycle()
@@ -814,9 +933,17 @@ fun CoreGovernorRootScreen(
                     modifier = Modifier
                 )
             }
-            NavTab.LOG -> LogScreen(
+            NavTab.LOG -> LogOpsScreen(
                 logs = logs,
                 onClearLogs = vm::clearLogs,
+                oppsContent = {
+                    OppTableScreen(
+                        hardwareSpec = hardwareSpec,
+                        telemetryFlow = vm.telemetry,
+                        onRefreshTable = vm::refreshGpuOppTable,
+                        modifier = Modifier
+                    )
+                },
                 modifier = Modifier
             )
         }

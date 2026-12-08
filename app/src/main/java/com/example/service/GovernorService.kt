@@ -57,6 +57,7 @@ class GovernorService : Service() {
     private var telemetryJob: Job? = null
     private var overlayNotifyJob: Job? = null
     private var protectionJob: Job? = null
+    private var appControlJob: Job? = null
     private var afterburnToastJob: Job? = null
     private var stutterHunterJob: Job? = null
     private var stutterHunterRunner: StutterHunterRunner? = null
@@ -64,6 +65,11 @@ class GovernorService : Service() {
     private var screenInteractiveFlag: Boolean = true
     private lateinit var engine: GovernorEngine
     private lateinit var overlayController: OverlayController
+    private lateinit var gameHudController: GameHudController
+    private lateinit var quickPanelController: QuickPanelController
+    private lateinit var colorMatrixController: ColorMatrixController
+    private lateinit var gameExtrasController: GameExtrasController
+    private lateinit var gamePingMonitor: GamePingMonitor
     private lateinit var afterburnToastController: AfterburnToastController
     private var screenReceiverRegistered = false
     private var lastNotificationKey: String? = null
@@ -116,11 +122,21 @@ class GovernorService : Service() {
                     screenInteractiveFlag = false
                     engine.onScreenOff()
                     overlayController.setScreenInteractive(false)
+                    gameHudController.setScreenInteractive(false)
+                    quickPanelController.setScreenInteractive(false)
+                    colorMatrixController.setScreenInteractive(false)
+                    gameExtrasController.setScreenInteractive(false)
+                    gamePingMonitor.setScreenInteractive(false)
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenInteractiveFlag = true
                     engine.onScreenOn()
                     overlayController.setScreenInteractive(true)
+                    gameHudController.setScreenInteractive(true)
+                    quickPanelController.setScreenInteractive(true)
+                    colorMatrixController.setScreenInteractive(true)
+                    gameExtrasController.setScreenInteractive(true)
+                    gamePingMonitor.setScreenInteractive(true)
                 }
             }
         }
@@ -136,9 +152,30 @@ class GovernorService : Service() {
         val interactive = pm.isInteractive
         screenInteractiveFlag = interactive
         engine.setInitialScreenInteractive(interactive)
-        overlayController = OverlayController(this, engine, serviceScope)
+        gamePingMonitor = GamePingMonitor(this, engine, serviceScope)
+        gamePingMonitor.setScreenInteractive(interactive)
+        gamePingMonitor.start()
+        gameExtrasController = GameExtrasController(this, engine, serviceScope)
+        gameExtrasController.setScreenInteractive(interactive)
+        gameExtrasController.start()
+        overlayController = OverlayController(this, engine, serviceScope, pingMonitor = gamePingMonitor)
         overlayController.setScreenInteractive(interactive)
         overlayController.start()
+        gameHudController = GameHudController(this, engine, serviceScope)
+        gameHudController.setScreenInteractive(interactive)
+        gameHudController.start()
+        quickPanelController = QuickPanelController(
+            this,
+            engine,
+            serviceScope,
+            pingMonitor = gamePingMonitor,
+            gameExtrasController = gameExtrasController
+        )
+        quickPanelController.setScreenInteractive(interactive)
+        quickPanelController.start()
+        colorMatrixController = ColorMatrixController(this, engine, serviceScope)
+        colorMatrixController.setScreenInteractive(interactive)
+        colorMatrixController.start()
         afterburnToastController = AfterburnToastController(
             this,
             serviceScope,
@@ -167,11 +204,15 @@ class GovernorService : Service() {
                 stableJob?.cancel()
                 protectionJob?.cancel()
                 protectionJob = null
+                appControlJob?.cancel()
+                appControlJob = null
                 stutterHunterJob?.cancel()
                 stutterHunterJob = null
                 stutterHunterRunner?.onStop()
                 engine.stopProtectionWatchdogAsync()
                 BootState.clearGuard(this)
+                gamePingMonitor.stop()
+                gameExtrasController.stop()
                 engine.stopAndRestore()
                 stopForegroundCompat()
                 stopSelf()
@@ -190,6 +231,7 @@ class GovernorService : Service() {
                 localizedCtx = LocaleHelper.wrap(this)
                 ensureNotificationChannel()
                 lastNotificationKey = null
+                lastNotifyStructKey = null
                 notifyIfChanged(engine.telemetry.value)
                 overlayController.refreshLocale()
                 return START_STICKY
@@ -208,6 +250,7 @@ class GovernorService : Service() {
                 engine.startGovernor()
                 observeTelemetry()
                 startProtectionLoop()
+                startAppControlLoop()
                 startStutterHunterLoop()
                 return START_STICKY
             }
@@ -223,6 +266,17 @@ class GovernorService : Service() {
         ).also { stutterHunterRunner = it }
         stutterHunterJob = serviceScope.launch(Dispatchers.IO) {
             runner.run(this)
+        }
+    }
+
+    private fun startAppControlLoop() {
+        engine.appControl.start()
+        if (appControlJob?.isActive == true) return
+        appControlJob = serviceScope.launch {
+            engine.telemetry
+                .map { it.foregroundPackage }
+                .distinctUntilChanged()
+                .collect { engine.appControl.onForeground(it) }
         }
     }
 
@@ -361,9 +415,23 @@ class GovernorService : Service() {
         return builder.build()
     }
 
+    private var lastNotifyPostMs = 0L
+    private var lastNotifyStructKey: String? = null
+
+    /**
+     * v5.3.5: the notification text carries live watts, temperature, clock targets and the throttle cap percentages, which change
+     * almost every tick. Each repost makes system_server and SystemUI rebuild it, which can hitch a game on throttled clocks
+     * (a hitch about every second). A change of run state, mode or the unlock button is posted at once; plain number changes
+     * at most once every [NOTIFY_MIN_INTERVAL_MS].
+     */
     private fun notifyIfChanged(state: TelemetryState) {
         val content = buildNotificationContent(state)
         if (content.key == lastNotificationKey) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val structKey = "${state.isRunning}|${state.activeMode}|${content.showUnlock}"
+        if (structKey == lastNotifyStructKey && now - lastNotifyPostMs < NOTIFY_MIN_INTERVAL_MS) return
+        lastNotifyStructKey = structKey
+        lastNotifyPostMs = now
         lastNotificationKey = content.key
         notificationManager.notify(NOTIFICATION_ID, buildNotification(content))
     }
@@ -393,15 +461,22 @@ class GovernorService : Service() {
             screenReceiverRegistered = false
         }
         overlayController.stop()
+        gameHudController.stop()
+        quickPanelController.stop()
+        colorMatrixController.stop()
+        gameExtrasController.stop()
+        gamePingMonitor.stop()
         afterburnToastController.dismissNow()
         engine.stopAndRestore()
         engine.storage.flush()
         engine.powerModel.flush()
         engine.appDemand.flush()
         engine.batteryEstimator.flush()
+        engine.batteryWear.flush()
         engine.rating.flush()
         stableJob?.cancel()
         protectionJob?.cancel()
+        appControlJob?.cancel()
         stutterHunterJob?.cancel()
         stutterHunterJob = null
         stutterHunterRunner?.onStop()
@@ -415,6 +490,7 @@ class GovernorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        private const val NOTIFY_MIN_INTERVAL_MS = 10_000L
         const val CHANNEL_ID = "core_governor_service"
         const val NOTIFICATION_ID = 4201
         const val ACTION_START = "com.example.action.START_GOVERNOR"

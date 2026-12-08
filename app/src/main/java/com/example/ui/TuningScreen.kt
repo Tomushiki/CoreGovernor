@@ -52,6 +52,8 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -98,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.governor.GameThreadInspectionResult
 import com.example.governor.SensorPinner
+import com.example.governor.ThermalSensorSelector
 import com.example.model.FreqRange
 import com.example.model.GovernorConfig
 import com.example.model.overlayCompactScaleFor
@@ -185,6 +188,12 @@ fun TuningScreen(
     onUpdateOverlayPosition: (Int?, Int?, Boolean, Boolean) -> Unit,
     onUpdateOverlayStyle: (OverlayStyle, Boolean, Int?, Int?, Int?, Int?, Boolean) -> Unit,
     onSetOverlayTextScale: (OverlayStyle, Int) -> Unit,
+    onSetOverlayShowCpuGpuTemps: (Boolean) -> Unit = {},
+    onSelectCpuTempSensor: (String?) -> Unit = {},
+    onSelectGpuTempSensor: (String?) -> Unit = {},
+    onSetOverlayExtras: (Boolean?, Boolean?, Boolean?, Boolean?) -> Unit = { _, _, _, _ -> },
+    onSetFpsMeasure: (Boolean?, Boolean?) -> Unit = { _, _ -> },
+    onSetOverlayRefreshMs: (Int) -> Unit = {},
     onUpdateRamPin: (Boolean?, Boolean?) -> Unit,
     onUpdateClusterRange: (GovernorMode, Int, FreqRange) -> Unit,
     onUpdateGpuRange: (GovernorMode, FreqRange) -> Unit,
@@ -213,6 +222,15 @@ fun TuningScreen(
         chargingAware: Boolean?,
         chargingStartOffsetC: Float?
     ) -> Unit,
+    onUpdateThermalAgreement: (
+        zoneAware: Boolean?,
+        componentStartC: Float?,
+        cpuCutoffC: Float?,
+        gpuCutoffC: Float?,
+        agreementEnabled: Boolean?,
+        agreementBlend: Float?
+    ) -> Unit,
+    onUpdateBudgetSmooth: (budgetAware: Boolean?, maxOverPct: Float?, powerAwareSplit: Boolean?) -> Unit,
     onUpdatePowerThrottle: (
         enabled: Boolean?,
         limitWatts: Float?,
@@ -868,6 +886,119 @@ fun TuningScreen(
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
+                        SettingSwitchRow(
+                            title = stringResource(R.string.tuning_overlay_cpu_gpu_temps),
+                            explanation = stringResource(R.string.tuning_overlay_cpu_gpu_temps_desc),
+                            checked = config.overlayShowCpuGpuTemps,
+                            onCheckedChange = onSetOverlayShowCpuGpuTemps,
+                            enabled = config.overlayEnabled,
+                            testTag = "overlay_show_cpu_gpu_temps_switch"
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val autoCpuSensor = remember(hardwareSpec.thermalSensors) {
+                            ThermalSensorSelector.selectCpuSensor(hardwareSpec.thermalSensors, null)
+                        }
+                        val autoGpuPick = remember(hardwareSpec.thermalSensors) {
+                            ThermalSensorSelector.selectGpuSensor(hardwareSpec.thermalSensors, null)
+                        }
+                        OverlayTempSensorDropdown(
+                            title = stringResource(R.string.tuning_overlay_cpu_sensor),
+                            sensors = hardwareSpec.thermalSensors,
+                            selectedPath = config.selectedCpuTempSensorPath,
+                            autoSensor = autoCpuSensor,
+                            autoIsSocFallback = false,
+                            enabled = config.overlayEnabled && config.overlayShowCpuGpuTemps,
+                            testTag = "overlay_cpu_sensor_dropdown",
+                            onSelect = onSelectCpuTempSensor
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OverlayTempSensorDropdown(
+                            title = stringResource(R.string.tuning_overlay_gpu_sensor),
+                            sensors = hardwareSpec.thermalSensors,
+                            selectedPath = config.selectedGpuTempSensorPath,
+                            autoSensor = autoGpuPick.sensor,
+                            autoIsSocFallback = autoGpuPick.isSocFallback,
+                            enabled = config.overlayEnabled && config.overlayShowCpuGpuTemps,
+                            testTag = "overlay_gpu_sensor_dropdown",
+                            onSelect = onSelectGpuTempSensor
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        SettingSwitchRow(
+                            title = stringResource(R.string.tuning_overlay_ping),
+                            explanation = stringResource(R.string.tuning_overlay_ping_desc),
+                            checked = config.overlayShowPing,
+                            onCheckedChange = { onSetOverlayExtras(it, null, null, null) },
+                            enabled = config.overlayEnabled,
+                            testTag = "overlay_show_ping_switch"
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        SettingSwitchRow(
+                            title = stringResource(R.string.tuning_overlay_ram),
+                            explanation = stringResource(R.string.tuning_overlay_ram_desc),
+                            checked = config.overlayShowRam,
+                            onCheckedChange = { onSetOverlayExtras(null, it, null, null) },
+                            enabled = config.overlayEnabled,
+                            testTag = "overlay_show_ram_switch"
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        SettingSwitchRow(
+                            title = stringResource(R.string.tuning_overlay_battery),
+                            explanation = stringResource(R.string.tuning_overlay_battery_desc),
+                            checked = config.overlayShowBattery,
+                            onCheckedChange = { onSetOverlayExtras(null, null, it, null) },
+                            enabled = config.overlayEnabled,
+                            testTag = "overlay_show_battery_switch"
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        SettingSwitchRow(
+                            title = stringResource(R.string.tuning_overlay_sparkline),
+                            explanation = stringResource(R.string.tuning_overlay_sparkline_desc),
+                            checked = config.overlayShowFpsSparkline,
+                            onCheckedChange = { onSetOverlayExtras(null, null, null, it) },
+                            enabled = config.overlayEnabled,
+                            testTag = "overlay_show_sparkline_switch"
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        SettingSliderRow(
+                            title = "Overlay update interval",
+                            valueText = "${config.overlayRefreshMs} ms",
+                            explanation = "How often the overlay redraws and reads the battery for live watts. Every redraw hands the display a new frame on top of your game, and every battery read wakes the fuel gauge, so a longer interval costs less FPS. Before 5.3.6 this was a 150 ms redraw and a battery read every 120 ms.",
+                            value = config.overlayRefreshMs.toFloat(),
+                            valueRange = 100f..2000f,
+                            steps = 18,
+                            onValueChange = { onSetOverlayRefreshMs(((it / 100f).roundToInt() * 100).coerceIn(100, 2000)) },
+                            enabled = config.overlayEnabled,
+                            testTag = "overlay_refresh_slider"
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        SettingSwitchRow(
+                            title = "Light FPS measurement",
+                            explanation = "The overlay's FPS reading asks SurfaceFlinger for frame data many times a second, which can cause a brief hitch about every second in games. Light mode asks once every 2 seconds and skips the per-layer scans. Turn off for the old, more detailed measuring.",
+                            checked = config.fpsLightMode,
+                            onCheckedChange = { onSetFpsMeasure(it, null) },
+                            enabled = config.overlayEnabled,
+                            testTag = "fps_light_mode_switch"
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        SettingSwitchRow(
+                            title = "FPS from task callback only",
+                            explanation = "No SurfaceFlinger requests at all, so no hitches from FPS measuring. Some games (those drawing into a SurfaceView) may then show no FPS.",
+                            checked = config.fpsCallbackOnly,
+                            onCheckedChange = { onSetFpsMeasure(null, it) },
+                            enabled = config.overlayEnabled,
+                            testTag = "fps_callback_only_switch"
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
                         SettingSliderRow(
                             title = stringResource(R.string.tuning_overlay_opacity),
                             valueText = "${config.overlayOpacityPct}%",
@@ -916,13 +1047,26 @@ fun TuningScreen(
                             tuningInfo.clusterCount,
                             tuningInfo.clusterCpuCount,
                             hardwareSpec.cpuPolicies.size,
-                            hardwareSpec.cpuPolicies.sumOf { it.relatedCpus.size }
+                            hardwareSpec.cpuPolicies.sumOf { it.relatedCpus.size },
+                            config.overlayShowCpuGpuTemps,
+                            config.overlayShowPing,
+                            config.overlayShowRam,
+                            config.overlayShowBattery
                         ) {
-                            when {
-                                tuningInfo.clusterCount > 0 -> 3 + tuningInfo.clusterCount + tuningInfo.clusterCpuCount
-                                hardwareSpec.cpuPolicies.isNotEmpty() -> 3 + hardwareSpec.cpuPolicies.sumOf { 1 + it.relatedCpus.size }
-                                else -> OverlaySizing.DEFAULT_DETAILED_ROW_COUNT
+                            val clusters = when {
+                                tuningInfo.clusterCount > 0 -> tuningInfo.clusterCount
+                                hardwareSpec.cpuPolicies.isNotEmpty() -> hardwareSpec.cpuPolicies.size
+                                else -> 0
                             }
+                            val cores = when {
+                                tuningInfo.clusterCount > 0 -> tuningInfo.clusterCpuCount
+                                hardwareSpec.cpuPolicies.isNotEmpty() -> hardwareSpec.cpuPolicies.sumOf { it.relatedCpus.size }
+                                else -> 0
+                            }
+                            val extraRows = (if (config.overlayShowPing) 1 else 0) +
+                                (if (config.overlayShowRam) 1 else 0) +
+                                (if (config.overlayShowBattery) 1 else 0)
+                            OverlaySizing.detailedRowCount(clusters, cores, config.overlayShowCpuGpuTemps, extraRows)
                         }
                         val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                         val scaleOrientLabel = stringResource(
@@ -1022,6 +1166,13 @@ fun TuningScreen(
                         onUpdateTempThrottle = onUpdateTempThrottle
                     )
                 }
+                item {
+                    ThermalAgreementSection(
+                        config = config,
+                        telemetryFlow = telemetryFlow,
+                        onUpdate = onUpdateThermalAgreement
+                    )
+                }
             }
 
             // 4. Power Throttling
@@ -1036,6 +1187,13 @@ fun TuningScreen(
                         onSetSmoothSliceMs = onSetSmoothSliceMs,
                         onSetSmoothSliceAuto = onSetSmoothSliceAuto,
                         onSetSmoothFixDrift = onSetSmoothFixDrift
+                    )
+                }
+                item {
+                    BudgetSmoothSection(
+                        config = config,
+                        telemetryFlow = telemetryFlow,
+                        onUpdate = onUpdateBudgetSmooth
                     )
                 }
                 item {
@@ -1274,13 +1432,36 @@ private fun OverlayStyleControls(
         }
     )
     val textScalePct = config.overlayTextScaleFor(style)
-    val maxScalePct = remember(screenW, screenH, density, style, detailedRowCount, strings, textScalePct) {
+    val showCpuGpuTemps = config.overlayShowCpuGpuTemps
+    val showPing = config.overlayShowPing
+    val showRam = config.overlayShowRam
+    val showBattery = config.overlayShowBattery
+    val showFpsSparkline = config.overlayShowFpsSparkline
+    val maxScalePct = remember(
+        screenW,
+        screenH,
+        density,
+        style,
+        detailedRowCount,
+        strings,
+        textScalePct,
+        showCpuGpuTemps,
+        showPing,
+        showRam,
+        showBattery,
+        showFpsSparkline
+    ) {
         val (natW, natH) = OverlaySizing.measureNaturalSizeAtScaleOne(
             density,
             style,
             detailedRowCount,
             strings = strings,
-            textScalePct = textScalePct
+            textScalePct = textScalePct,
+            showCpuGpuTemps = showCpuGpuTemps,
+            showPing = showPing,
+            showRam = showRam,
+            showBattery = showBattery,
+            showFpsSparkline = showFpsSparkline
         )
         OverlaySizing.maxScalePct(screenW, screenH, style, natW, natH)
     }
@@ -1647,3 +1828,84 @@ private fun NudgeButton(
     }
 }
 
+@Composable
+private fun OverlayTempSensorDropdown(
+    title: String,
+    sensors: List<com.example.model.ThermalSensorSpec>,
+    selectedPath: String?,
+    autoSensor: com.example.model.ThermalSensorSpec?,
+    autoIsSocFallback: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    onSelect: (String?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val explicit = remember(sensors, selectedPath) {
+        selectedPath?.let { p -> sensors.firstOrNull { it.path == p } }
+    }
+    val buttonText = if (explicit != null) {
+        "${explicit.label} (${String.format(Locale.US, "%.1f", explicit.initialTempC)} °C)"
+    } else if (autoSensor != null) {
+        if (autoIsSocFallback) {
+            stringResource(R.string.tuning_overlay_sensor_auto_soc, autoSensor.label, String.format(Locale.US, "%.1f", autoSensor.initialTempC))
+        } else {
+            stringResource(R.string.tuning_overlay_sensor_auto_val, autoSensor.label, String.format(Locale.US, "%.1f", autoSensor.initialTempC))
+        }
+    } else {
+        stringResource(R.string.tuning_overlay_sensor_auto_none)
+    }
+
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Box {
+        OutlinedButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
+        ) {
+            Text(text = buttonText, maxLines = 1)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            DropdownMenuItem(
+                text = {
+                    val autoLabel = if (autoSensor != null) {
+                        stringResource(R.string.tuning_overlay_sensor_auto_val, autoSensor.label, String.format(Locale.US, "%.1f", autoSensor.initialTempC))
+                    } else {
+                        stringResource(R.string.common_auto)
+                    }
+                    Text(autoLabel)
+                },
+                onClick = {
+                    onSelect(null)
+                    expanded = false
+                }
+            )
+            sensors.forEach { sensor ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            stringResource(
+                                R.string.thermal_sensor_item,
+                                sensor.label,
+                                String.format(Locale.US, "%.1f", sensor.initialTempC)
+                            )
+                        )
+                    },
+                    onClick = {
+                        onSelect(sensor.path)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
